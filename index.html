@@ -55,10 +55,11 @@ const TILES={osm:['https://tile.openstreetmap.org/{z}/{x}/{y}.png','© OpenStree
 'esri-street':['https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}','Tiles © Esri',''],
 'esri-sat':['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}','Tiles © Esri',''],
 'topo':['https://tile.opentopomap.org/{z}/{x}/{y}.png','© OpenTopoMap © OpenStreetMap','']};
-let S=null,map=L.map('map',{zoomControl:false}).setView([49.338,1.661],14),tile=null,tileKey='',markers={},pick=null,tab='people',fitted=false,me=[];
+let S=null,map=L.map('map',{zoomControl:false}).setView([49.338,1.661],14),tile=null,tileKey='',markers={},pick=null,tab='people',fitted=false,me=[],follow=null,lastPanel='';
 L.control.zoom({position:'bottomright'}).addTo(map);
 const Loc=L.Control.extend({onAdd(){const b=L.DomUtil.create('button','locbtn');b.textContent='🎯';b.title='Ma position';L.DomEvent.disableClickPropagation(b);b.onclick=locateMe;return b}});
 new Loc({position:'bottomright'}).addTo(map);
+function stopFollow(){if(follow){navigator.geolocation.clearWatch(follow.watch);follow=null}}
 function getPos(){return new Promise((ok,ko)=>{
  if(!navigator.geolocation)return ko(new Error('Géolocalisation non supportée par ce navigateur'));
  navigator.geolocation.getCurrentPosition(p=>ok(p.coords),e=>ko(new Error(e.code===1?"Autorisation refusée : autorisez la localisation pour ce site dans les réglages du navigateur (icône à gauche de l'adresse).":e.code===2?'Position indisponible':'Délai dépassé')),{enableHighAccuracy:true,timeout:20000,maximumAge:0})})}
@@ -98,7 +99,7 @@ function drawPanel(){
    h+=`<div class="person" data-id="${p.id}">
    <div class="row"><input type="text" data-f="emoji" value="${esc(p.emoji)}" style="width:60px"><input type="text" data-f="name" value="${esc(p.name)}" style="flex:1"><input type="color" data-f="color" value="${esc(p.color)}"></div>
    <input type="text" data-f="status" placeholder="Statut (ex : en route 🚗)" value="${esc(p.status)}">
-   <div class="row"><button class="g" data-a="here">📱 Ma position actuelle</button><button class="g" data-a="pick">📍 Placer sur la carte</button><button class="g" data-a="goto">Voir</button><button class="g" data-a="clear">Effacer la position</button></div>
+   <div class="row"><button class="g" data-a="here">📱 Ma position actuelle</button><button class="g" data-a="follow">${follow&&follow.id===p.id?'⏹ Arrêter le suivi':'▶ Suivre ma position'}</button><button class="g" data-a="pick">📍 Placer sur la carte</button><button class="g" data-a="goto">Voir</button><button class="g" data-a="clear">Effacer la position</button></div>
    <small>${p.lat!=null?`${p.lat.toFixed(5)}, ${p.lng.toFixed(5)} — ${p.source==='share'?'partagée par la personne':'manuelle'} (${ago(p.updatedAt)})`:'Aucune position'}</small>
    <label class="c"><input type="checkbox" data-f="shareEnabled" ${p.shareEnabled?'checked':''}> Autoriser le lien de partage volontaire</label>
    ${p.shareEnabled?`<input type="text" readonly value="${esc(link)}" onclick="this.select()"><div class="row"><button class="g" data-a="copy" data-v="${esc(link)}">Copier le lien</button><button class="g" data-a="regen">Régénérer le lien</button></div><small>La personne ouvre ce lien sur son téléphone et accepte elle-même le partage.</small>`:''}
@@ -119,7 +120,8 @@ function drawPanel(){
   <input type="password" id="a_new" placeholder="Nouveau mot de passe (8 car. min)" autocomplete="new-password">
   <div class="err" id="a_err"></div>
   <button class="b" data-a="savePw">Changer le mot de passe</button><hr><button class="g" data-a="logout">Se déconnecter</button>`}
- el.innerHTML=h;
+ if(h===lastPanel)return;
+ const st=el.scrollTop;el.innerHTML=h;el.scrollTop=st;lastPanel=h;
 }
 const COLS={name:'name',emoji:'emoji',color:'color',status:'status',shareEnabled:'share_enabled'};
 $('#panel').addEventListener('change',async e=>{
@@ -136,6 +138,13 @@ $('#panel').addEventListener('click',async e=>{
  else if(a==='add'){ck(await sb.from('people').insert({}));await load()}
  else if(a==='pick'){pick=id;map.getContainer().style.cursor='crosshair';$('#panel').dataset.open='0';drawPanel();alert('Cliquez sur la carte pour placer la bulle.')}
  else if(a==='here'){const c=await getPos();await setPos(id,c.latitude,c.longitude);await load()}
+ else if(a==='follow'){
+  if(follow&&follow.id===id){stopFollow()}
+  else{stopFollow();await getPos();let last=0;
+   const w=navigator.geolocation.watchPosition(p=>{if(Date.now()-last<5000)return;last=Date.now();setPos(id,p.coords.latitude,p.coords.longitude).catch(()=>{})},
+    e=>{alert('Suivi interrompu : '+e.message);stopFollow();load()},{enableHighAccuracy:true,maximumAge:2000});
+   follow={id,watch:w}}
+  await load()}
  else if(a==='centerNow'){const c=map.getCenter();$('#s_clat').value=c.lat.toFixed(5);$('#s_clng').value=c.lng.toFixed(5);$('#s_zoom').value=map.getZoom()}
  else if(a==='goto'){const p=S.people.find(x=>x.id===id);if(p?.lat!=null)map.setView([p.lat,p.lng],15)}
  else if(a==='clear'){await setPos(id,null,null);await load()}
@@ -168,5 +177,5 @@ $('#lf').onsubmit=async e=>{e.preventDefault();
  const r=await sb.auth.signInWithPassword({email:$('#lu').value.trim(),password:$('#lp').value});
  if(r.error){$('#le').textContent='Identifiants invalides';return}
  $('#lp').value='';$('#le').textContent='';$('#login').style.display='none';$('#panel').dataset.open='1';await load()};
-load();setInterval(()=>{if(!document.hidden)load()},15000);
+load();setInterval(()=>{if(!document.hidden)load()},5000);
 </script></body></html>

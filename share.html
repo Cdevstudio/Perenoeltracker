@@ -21,24 +21,32 @@ button{width:100%;padding:14px;border:0;border-radius:12px;font-size:16px;font-w
 const $=id=>document.getElementById(id);
 const token=new URLSearchParams(location.search).get('t')||'';
 const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
-let watch=null,last=0;
+let watch=null,last=0,pos=null,hb=null,wl=null;
 sb.rpc('share_info',{t:token}).then(({data,error})=>{
  if(error||!data){$('info').textContent="Ce lien est invalide ou a été désactivé.";return}
  $('t').textContent=data.title;
- $('info').textContent=`Bonjour ${data.name}. En appuyant sur le bouton, votre position GPS sera envoyée à l'administrateur de « ${data.title} » et affichée sur la carte`+(data.public_map?' (carte accessible publiquement)':'')+`. Vous pouvez arrêter à tout moment : votre position sera alors effacée.`;
+ $('info').textContent=`Bonjour ${data.name}. En appuyant sur le bouton, votre position GPS sera envoyée en continu à l'administrateur de « ${data.title} » et affichée sur la carte`+(data.public_map?' (carte accessible publiquement)':'')+`. Gardez cette page ouverte et l'écran allumé. Vous pouvez arrêter à tout moment : votre position sera alors effacée.`;
  $('go').style.display='block';
 });
+async function send(){
+ if(!pos)return;last=Date.now();
+ const {data,error}=await sb.rpc('share_update',{t:token,la:pos.latitude,ln:pos.longitude});
+ $('msg').textContent=(error||!data)?"Échec de l'envoi, nouvel essai…":'Dernier envoi : '+new Date().toLocaleTimeString();
+}
+async function getWake(){try{if('wakeLock' in navigator)wl=await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&watch!=null)getWake()});
 $('go').onclick=()=>{
  if(!navigator.geolocation){$('msg').textContent="Géolocalisation non supportée.";return}
- watch=navigator.geolocation.watchPosition(async pos=>{
-  if(Date.now()-last<10000)return;last=Date.now();
-  const {data,error}=await sb.rpc('share_update',{t:token,la:pos.coords.latitude,ln:pos.coords.longitude});
-  $('msg').textContent=(error||!data)?"Échec de l'envoi.":'Dernier envoi : '+new Date().toLocaleTimeString();
- },e=>{$('msg').textContent=e.code===1?"Autorisation refusée : autorisez la localisation dans le navigateur.":'Erreur : '+e.message},{enableHighAccuracy:true,maximumAge:5000});
+ watch=navigator.geolocation.watchPosition(p=>{pos=p.coords;if(Date.now()-last>=5000)send()},
+  e=>{$('msg').textContent=e.code===1?"Autorisation refusée : autorisez la localisation dans le navigateur.":'Erreur : '+e.message},
+  {enableHighAccuracy:true,maximumAge:2000});
+ hb=setInterval(()=>{if(pos&&Date.now()-last>=20000)send()},5000); // renvoie la position même à l'arrêt
+ getWake();
  $('go').style.display='none';$('stop').style.display='block';$('live').style.display='block';
 };
 $('stop').onclick=async()=>{
  if(watch!=null)navigator.geolocation.clearWatch(watch);watch=null;
+ clearInterval(hb);pos=null;if(wl){try{await wl.release()}catch(e){}wl=null}
  await sb.rpc('share_stop',{t:token});
  $('stop').style.display='none';$('live').style.display='none';$('go').style.display='block';$('msg').textContent='Partage arrêté, position effacée.';
 };
