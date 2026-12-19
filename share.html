@@ -1,0 +1,45 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Partager ma position</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#f3f4f6;color:#111}
+.card{background:#fff;max-width:420px;margin:16px;padding:28px;border-radius:18px;box-shadow:0 8px 30px #0002}
+h1{margin:0 0 8px;font-size:22px}p{line-height:1.5;color:#444}
+button{width:100%;padding:14px;border:0;border-radius:12px;font-size:16px;font-weight:600;cursor:pointer;margin-top:8px}
+#go{background:#4f46e5;color:#fff}#stop{background:#ef4444;color:#fff;display:none}
+.live{display:none;color:#059669;font-weight:600}
+</style></head><body><div class="card">
+<h1 id="t">Partager ma position</h1>
+<p id="info">Chargement…</p>
+<p class="live" id="live">● Partage en cours</p>
+<button id="go" style="display:none">J'accepte de partager ma position</button>
+<button id="stop">Arrêter et effacer ma position</button>
+<p id="msg" style="font-size:14px"></p>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const token=new URLSearchParams(location.search).get('t')||'';
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
+let watch=null,last=0;
+sb.rpc('share_info',{t:token}).then(({data,error})=>{
+ if(error||!data){$('info').textContent="Ce lien est invalide ou a été désactivé.";return}
+ $('t').textContent=data.title;
+ $('info').textContent=`Bonjour ${data.name}. En appuyant sur le bouton, votre position GPS sera envoyée à l'administrateur de « ${data.title} » et affichée sur la carte`+(data.public_map?' (carte accessible publiquement)':'')+`. Vous pouvez arrêter à tout moment : votre position sera alors effacée.`;
+ $('go').style.display='block';
+});
+$('go').onclick=()=>{
+ if(!navigator.geolocation){$('msg').textContent="Géolocalisation non supportée.";return}
+ watch=navigator.geolocation.watchPosition(async pos=>{
+  if(Date.now()-last<10000)return;last=Date.now();
+  const {data,error}=await sb.rpc('share_update',{t:token,la:pos.coords.latitude,ln:pos.coords.longitude});
+  $('msg').textContent=(error||!data)?"Échec de l'envoi.":'Dernier envoi : '+new Date().toLocaleTimeString();
+ },e=>{$('msg').textContent=e.code===1?"Autorisation refusée : autorisez la localisation dans le navigateur.":'Erreur : '+e.message},{enableHighAccuracy:true,maximumAge:5000});
+ $('go').style.display='none';$('stop').style.display='block';$('live').style.display='block';
+};
+$('stop').onclick=async()=>{
+ if(watch!=null)navigator.geolocation.clearWatch(watch);watch=null;
+ await sb.rpc('share_stop',{t:token});
+ $('stop').style.display='none';$('live').style.display='none';$('go').style.display='block';$('msg').textContent='Partage arrêté, position effacée.';
+};
+</script></body></html>

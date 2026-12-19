@@ -1,0 +1,172 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><title>GéoBulle</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{--bg:#fff;--fg:#111;--card:#f3f4f6;--bd:#e5e7eb;--ac:#4f46e5}
+body.dark{--bg:#111827;--fg:#f9fafb;--card:#1f2937;--bd:#374151}
+*{box-sizing:border-box}html,body{height:100%;margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+#map{position:absolute;inset:0}
+.top{position:absolute;z-index:1000;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;pointer-events:none}
+.top>*{pointer-events:auto}
+.pill{background:var(--bg);color:var(--fg);border:1px solid var(--bd);border-radius:999px;padding:8px 16px;font-weight:600;box-shadow:0 2px 10px #0003;cursor:pointer;font-size:14px}
+#panel{position:absolute;z-index:1001;top:0;right:0;bottom:0;width:min(420px,100%);background:var(--bg);border-left:1px solid var(--bd);overflow:auto;padding:16px;display:none;box-shadow:-4px 0 20px #0003}
+#login{position:absolute;z-index:1002;inset:0;display:none;place-items:center;background:#000a}
+.box{background:var(--bg);padding:24px;border-radius:16px;width:min(340px,92%)}
+input,select,button{font:inherit;color:var(--fg)}
+input[type=text],input[type=email],input[type=password],input[type=number],select{width:100%;padding:9px;margin:4px 0 10px;border:1px solid var(--bd);border-radius:8px;background:var(--card)}
+button.b{background:var(--ac);color:#fff;border:0;padding:9px 14px;border-radius:8px;cursor:pointer;font-weight:600}
+button.g{background:var(--card);border:1px solid var(--bd);padding:7px 10px;border-radius:8px;cursor:pointer}
+button.d{background:#ef4444;color:#fff;border:0;padding:7px 10px;border-radius:8px;cursor:pointer}
+.tabs{display:flex;gap:6px;margin:10px 0}.tabs .g.on{background:var(--ac);color:#fff}
+.person{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;margin-bottom:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.err{color:#ef4444;font-size:14px;min-height:18px}
+label.c{display:flex;gap:8px;align-items:center;margin:8px 0}
+small{opacity:.7}
+.locbtn{width:34px;height:34px;border-radius:4px;border:2px solid #0003;background:#fff;font-size:18px;cursor:pointer;margin-bottom:6px}
+.dark-tiles{filter:invert(1) hue-rotate(180deg) brightness(.95) contrast(.9)}
+.bub{position:relative;display:flex;flex-direction:column;align-items:center;width:90px;margin-left:-45px}
+.av{width:52px;height:52px;border-radius:50%;display:grid;place-items:center;font-size:28px;border:3px solid #fff;box-shadow:0 3px 10px #0006;position:relative;z-index:2}
+.av::before{content:"";position:absolute;inset:-3px;border-radius:50%;border:3px solid var(--c);animation:p 2s infinite;z-index:-1}
+.bub.stale .av{filter:grayscale(1);opacity:.7}.bub.stale .av::before{animation:none;opacity:0}
+@keyframes p{0%{transform:scale(1);opacity:.8}100%{transform:scale(1.7);opacity:0}}
+.tail{width:0;height:0;border:7px solid transparent;border-top-color:#fff;margin-top:-2px}
+.lbl{background:#fff;color:#111;border-radius:10px;padding:2px 8px;font-size:12px;font-weight:600;box-shadow:0 2px 6px #0004;margin-top:2px;white-space:nowrap;max-width:140px;overflow:hidden;text-overflow:ellipsis}
+.sub{font-size:11px;color:#fff;text-shadow:0 1px 3px #000;white-space:nowrap}
+</style></head><body>
+<div id="map"></div>
+<div class="top"><div class="pill" id="title">GéoBulle</div><div class="pill" id="adminBtn">Admin</div></div>
+<div id="login"><div class="box"><h3 style="margin-top:0">Connexion admin</h3>
+ <form id="lf"><input type="email" id="lu" placeholder="Email" autocomplete="username">
+ <input type="password" id="lp" placeholder="Mot de passe" autocomplete="current-password">
+ <div class="err" id="le"></div><div class="row"><button class="b" type="submit">Valider</button><button class="g" type="button" id="lx">Fermer</button></div></form></div></div>
+<div id="panel"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+if(SUPABASE_URL.includes('VOTRE')){document.body.insertAdjacentHTML('afterbegin','<div style="position:absolute;z-index:3000;top:60px;left:12px;right:12px;background:#fef3c7;color:#92400e;padding:12px;border-radius:10px">Ouvrez <b>config.js</b> et collez l\'URL et la clé « anon public » de votre projet Supabase.</div>')}
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
+const ck=r=>{if(r.error)throw new Error(r.error.message);return r.data};
+const TILES={osm:['https://tile.openstreetmap.org/{z}/{x}/{y}.png','© OpenStreetMap',''],
+'osm-dark':['https://tile.openstreetmap.org/{z}/{x}/{y}.png','© OpenStreetMap','dark-tiles'],
+'esri-street':['https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}','Tiles © Esri',''],
+'esri-sat':['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}','Tiles © Esri',''],
+'topo':['https://tile.opentopomap.org/{z}/{x}/{y}.png','© OpenTopoMap © OpenStreetMap','']};
+let S=null,map=L.map('map',{zoomControl:false}).setView([49.338,1.661],14),tile=null,tileKey='',markers={},pick=null,tab='people',fitted=false,me=[];
+L.control.zoom({position:'bottomright'}).addTo(map);
+const Loc=L.Control.extend({onAdd(){const b=L.DomUtil.create('button','locbtn');b.textContent='🎯';b.title='Ma position';L.DomEvent.disableClickPropagation(b);b.onclick=locateMe;return b}});
+new Loc({position:'bottomright'}).addTo(map);
+function getPos(){return new Promise((ok,ko)=>{
+ if(!navigator.geolocation)return ko(new Error('Géolocalisation non supportée par ce navigateur'));
+ navigator.geolocation.getCurrentPosition(p=>ok(p.coords),e=>ko(new Error(e.code===1?"Autorisation refusée : autorisez la localisation pour ce site dans les réglages du navigateur (icône à gauche de l'adresse).":e.code===2?'Position indisponible':'Délai dépassé')),{enableHighAccuracy:true,timeout:20000,maximumAge:0})})}
+async function locateMe(){try{const c=await getPos();me.forEach(x=>x.remove());
+ me=[L.circle([c.latitude,c.longitude],{radius:c.accuracy,color:'#2563eb',weight:1,fillOpacity:.1}).addTo(map),L.circleMarker([c.latitude,c.longitude],{radius:8,color:'#fff',weight:3,fillColor:'#2563eb',fillOpacity:1}).addTo(map)];
+ map.setView([c.latitude,c.longitude],16)}catch(e){alert(e.message)}}
+const setPos=(id,lat,lng)=>sb.from('people').update(lat==null?{lat:null,lng:null,updated_at:null}:{lat,lng,updated_at:new Date().toISOString(),source:'manual'}).eq('id',id).then(ck);
+map.on('click',async e=>{if(!pick)return;const id=pick;pick=null;map.getContainer().style.cursor='';
+ try{await setPos(id,e.latlng.lat,e.latlng.lng);load()}catch(er){alert(er.message)}});
+function ago(t){if(!t)return'';const m=Math.round((Date.now()-t)/60000);if(m<1)return"à l'instant";if(m<60)return`il y a ${m} min`;const h=Math.round(m/60);return h<24?`il y a ${h} h`:`il y a ${Math.round(h/24)} j`}
+function drawMap(){
+ const k=TILES[S.settings.mapStyle]?S.settings.mapStyle:'osm';
+ if(k!==tileKey){if(tile)tile.remove();tile=L.tileLayer(TILES[k][0],{attribution:TILES[k][1],maxZoom:k==='topo'?17:19,className:TILES[k][2]}).addTo(map);tileKey=k}
+ document.body.classList.toggle('dark',S.settings.theme==='dark');
+ $('#title').textContent=S.settings.title;document.title=S.settings.title;
+ $('#adminBtn').textContent=S.isAdmin?'⚙ Admin':'Admin';
+ const seen=new Set();
+ for(const p of S.people){if(p.lat==null)continue;seen.add(p.id);
+  const stale=Date.now()-p.updatedAt>S.settings.staleMinutes*60000;
+  const html=`<div class="bub ${stale?'stale':''}" style="--c:${esc(p.color)}"><div class="av" style="background:${esc(p.color)}">${esc(p.emoji)}</div><div class="tail"></div><div class="lbl">${esc(p.name)}${p.status?' · '+esc(p.status):''}</div>${S.settings.showTimestamps?`<div class="sub">${ago(p.updatedAt)}</div>`:''}</div>`;
+  const icon=L.divIcon({html,className:'',iconSize:[0,0],iconAnchor:[0,60]});
+  if(markers[p.id])markers[p.id].setLatLng([p.lat,p.lng]).setIcon(icon);else markers[p.id]=L.marker([p.lat,p.lng],{icon}).addTo(map)}
+ for(const id in markers)if(!seen.has(id)){markers[id].remove();delete markers[id]}
+ if(!fitted){map.setView([S.settings.centerLat,S.settings.centerLng],S.settings.centerZoom);fitted=true}
+}
+function drawPanel(){
+ const el=$('#panel');if(!S.isAdmin||el.dataset.open!=='1'){el.style.display='none';return}
+ if(el.contains(document.activeElement)&&document.activeElement.matches('input,select'))return;
+ el.style.display='block';
+ const s=S.settings;
+ let h=`<div class="row" style="justify-content:space-between"><h3 style="margin:0">Administration</h3><button class="g" data-a="close">✕</button></div>
+ <div class="tabs"><button class="g ${tab==='people'?'on':''}" data-a="tab" data-v="people">Personnes</button><button class="g ${tab==='settings'?'on':''}" data-a="tab" data-v="settings">Réglages</button></div>`;
+ if(tab==='people'){
+  h+=`<button class="b" data-a="add" style="margin-bottom:12px">+ Ajouter une personne</button>`;
+  for(const p of S.people){
+   const link=new URL('share.html',location.href).href.split('?')[0]+'?t='+p.token;
+   h+=`<div class="person" data-id="${p.id}">
+   <div class="row"><input type="text" data-f="emoji" value="${esc(p.emoji)}" style="width:60px"><input type="text" data-f="name" value="${esc(p.name)}" style="flex:1"><input type="color" data-f="color" value="${esc(p.color)}"></div>
+   <input type="text" data-f="status" placeholder="Statut (ex : en route 🚗)" value="${esc(p.status)}">
+   <div class="row"><button class="g" data-a="here">📱 Ma position actuelle</button><button class="g" data-a="pick">📍 Placer sur la carte</button><button class="g" data-a="goto">Voir</button><button class="g" data-a="clear">Effacer la position</button></div>
+   <small>${p.lat!=null?`${p.lat.toFixed(5)}, ${p.lng.toFixed(5)} — ${p.source==='share'?'partagée par la personne':'manuelle'} (${ago(p.updatedAt)})`:'Aucune position'}</small>
+   <label class="c"><input type="checkbox" data-f="shareEnabled" ${p.shareEnabled?'checked':''}> Autoriser le lien de partage volontaire</label>
+   ${p.shareEnabled?`<input type="text" readonly value="${esc(link)}" onclick="this.select()"><div class="row"><button class="g" data-a="copy" data-v="${esc(link)}">Copier le lien</button><button class="g" data-a="regen">Régénérer le lien</button></div><small>La personne ouvre ce lien sur son téléphone et accepte elle-même le partage.</small>`:''}
+   <div style="margin-top:8px"><button class="d" data-a="del">Supprimer</button></div></div>`}
+  if(!S.people.length)h+='<p><small>Aucune personne pour le moment.</small></p>';
+ }else{
+  h+=`<label>Titre du site<input type="text" id="s_title" value="${esc(s.title)}"></label>
+  <label>Thème<select id="s_theme"><option value="light" ${s.theme==='light'?'selected':''}>Clair</option><option value="dark" ${s.theme==='dark'?'selected':''}>Sombre</option></select></label>
+  <label>Fond de carte<select id="s_map"><option value="osm" ${s.mapStyle==='osm'?'selected':''}>OpenStreetMap</option><option value="osm-dark" ${s.mapStyle==='osm-dark'?'selected':''}>OpenStreetMap sombre</option><option value="esri-street" ${s.mapStyle==='esri-street'?'selected':''}>Esri rues</option><option value="esri-sat" ${s.mapStyle==='esri-sat'?'selected':''}>Esri satellite</option><option value="topo" ${s.mapStyle==='topo'?'selected':''}>Topographique</option></select></label>
+  <label>Centre de la carte au chargement (latitude, longitude, zoom)</label>
+  <div class="row"><input type="number" step="any" id="s_clat" value="${s.centerLat}" style="flex:1"><input type="number" step="any" id="s_clng" value="${s.centerLng}" style="flex:1"><input type="number" id="s_zoom" min="3" max="19" value="${s.centerZoom}" style="width:70px"></div>
+  <button class="g" data-a="centerNow" style="margin-bottom:10px">Utiliser la vue actuelle</button>
+  <label>Position considérée « ancienne » après (minutes)<input type="number" id="s_stale" min="1" value="${s.staleMinutes}"></label>
+  <label class="c"><input type="checkbox" id="s_pub" ${s.publicMap?'checked':''}> Carte visible sans connexion</label>
+  <label class="c"><input type="checkbox" id="s_ts" ${s.showTimestamps?'checked':''}> Afficher « il y a X min »</label>
+  <button class="b" data-a="saveSettings">Enregistrer</button>
+  <hr><h4>Mot de passe admin</h4>
+  <input type="password" id="a_new" placeholder="Nouveau mot de passe (8 car. min)" autocomplete="new-password">
+  <div class="err" id="a_err"></div>
+  <button class="b" data-a="savePw">Changer le mot de passe</button><hr><button class="g" data-a="logout">Se déconnecter</button>`}
+ el.innerHTML=h;
+}
+const COLS={name:'name',emoji:'emoji',color:'color',status:'status',shareEnabled:'share_enabled'};
+$('#panel').addEventListener('change',async e=>{
+ const c=e.target.closest('.person');if(!c||!COLS[e.target.dataset.f])return;
+ const f=e.target.dataset.f,v=e.target.type==='checkbox'?e.target.checked:e.target.value;
+ if(f==='name'&&!v.trim())return;
+ try{ck(await sb.from('people').update({[COLS[f]]:v}).eq('id',c.dataset.id));load()}catch(er){alert(er.message)}});
+$('#panel').addEventListener('click',async e=>{
+ const b=e.target.closest('button');if(!b||!b.dataset.a)return;
+ const id=b.closest('.person')?.dataset.id,a=b.dataset.a;
+ try{
+ if(a==='close'){$('#panel').dataset.open='0';drawPanel()}
+ else if(a==='tab'){tab=b.dataset.v;drawPanel()}
+ else if(a==='add'){ck(await sb.from('people').insert({}));await load()}
+ else if(a==='pick'){pick=id;map.getContainer().style.cursor='crosshair';$('#panel').dataset.open='0';drawPanel();alert('Cliquez sur la carte pour placer la bulle.')}
+ else if(a==='here'){const c=await getPos();await setPos(id,c.latitude,c.longitude);await load()}
+ else if(a==='centerNow'){const c=map.getCenter();$('#s_clat').value=c.lat.toFixed(5);$('#s_clng').value=c.lng.toFixed(5);$('#s_zoom').value=map.getZoom()}
+ else if(a==='goto'){const p=S.people.find(x=>x.id===id);if(p?.lat!=null)map.setView([p.lat,p.lng],15)}
+ else if(a==='clear'){await setPos(id,null,null);await load()}
+ else if(a==='del'){if(confirm('Supprimer cette personne ?')){ck(await sb.from('people').delete().eq('id',id));await load()}}
+ else if(a==='regen'){if(confirm("L'ancien lien ne fonctionnera plus. Continuer ?")){const t=[...crypto.getRandomValues(new Uint8Array(24))].map(x=>x.toString(16).padStart(2,'0')).join('');ck(await sb.from('people').update({token:t}).eq('id',id));await load()}}
+ else if(a==='copy'){navigator.clipboard.writeText(b.dataset.v);b.textContent='Copié ✓'}
+ else if(a==='saveSettings'){ck(await sb.from('settings').update({title:$('#s_title').value.trim()||'GéoBulle',theme:$('#s_theme').value,map_style:$('#s_map').value,stale_minutes:Math.max(1,+$('#s_stale').value||30),public_map:$('#s_pub').checked,show_timestamps:$('#s_ts').checked,center_lat:+$('#s_clat').value,center_lng:+$('#s_clng').value,center_zoom:Math.min(19,Math.max(3,+$('#s_zoom').value||14))}).eq('id',1));fitted=false;await load()}
+ else if(a==='savePw'){const pw=$('#a_new').value;if(pw.length<8){$('#a_err').textContent='8 caractères minimum';return}
+  const r=await sb.auth.updateUser({password:pw});$('#a_err').textContent=r.error?r.error.message:'Mot de passe mis à jour ✓';if(!r.error)$('#a_new').value=''}
+ else if(a==='logout'){await sb.auth.signOut();$('#panel').dataset.open='0';await load()}
+ }catch(er){alert(er.message)}
+});
+async function load(){
+ try{
+  const {data:{session}}=await sb.auth.getSession();const admin=!!session;
+  const st=admin?ck(await sb.from('settings').select('*').eq('id',1).single()):ck(await sb.rpc('public_settings'));
+  const rows=admin?ck(await sb.from('people').select('*').order('created_at')):ck(await sb.rpc('public_people'));
+  S={isAdmin:admin,
+   settings:{title:st.title,publicMap:st.public_map,staleMinutes:st.stale_minutes,theme:st.theme,showTimestamps:st.show_timestamps,mapStyle:st.map_style,centerLat:st.center_lat,centerLng:st.center_lng,centerZoom:st.center_zoom},
+   people:(rows||[]).map(p=>({id:p.id,name:p.name,emoji:p.emoji,color:p.color,status:p.status,lat:p.lat,lng:p.lng,updatedAt:p.updated_at?Date.parse(p.updated_at):null,source:p.source,shareEnabled:p.share_enabled,token:p.token}))};
+  drawMap();drawPanel();
+ }catch(er){console.error(er);if(!S)$('#title').textContent='Erreur : '+er.message}
+}
+$('#adminBtn').onclick=()=>{
+ if(!S)return;
+ if(S.isAdmin){const p=$('#panel');p.dataset.open=p.dataset.open==='1'?'0':'1';drawPanel()}
+ else $('#login').style.display='grid'};
+$('#lx').onclick=()=>$('#login').style.display='none';
+$('#lf').onsubmit=async e=>{e.preventDefault();
+ const r=await sb.auth.signInWithPassword({email:$('#lu').value.trim(),password:$('#lp').value});
+ if(r.error){$('#le').textContent='Identifiants invalides';return}
+ $('#lp').value='';$('#le').textContent='';$('#login').style.display='none';$('#panel').dataset.open='1';await load()};
+load();setInterval(()=>{if(!document.hidden)load()},15000);
+</script></body></html>
