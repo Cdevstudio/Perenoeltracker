@@ -43,8 +43,8 @@ $('go').onclick=()=>{
  if(!navigator.geolocation){$('msg').textContent="Géolocalisation non supportée.";return}
  watch=navigator.geolocation.watchPosition(p=>{pos=p.coords;if(Date.now()-last>=5000)send()},
   e=>{$('msg').textContent=e.code===1?"Autorisation refusée : autorisez la localisation dans le navigateur.":'Erreur : '+e.message},
-  {enableHighAccuracy:true,maximumAge:2000});
- hb=setInterval(()=>{if(pos&&Date.now()-last>=20000)send()},5000); // renvoie la position même à l'arrêt
+  {enableHighAccuracy:true,maximumAge:0});
+ hb=setInterval(()=>{if(pos&&Date.now()-last>=1000)send()},1000); // renvoie la position même à l'arrêt
  getWake();
  $('go').style.display='none';$('stop').style.display='block';$('live').style.display='block';
 };
