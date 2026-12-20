@@ -14,6 +14,7 @@ button{width:100%;padding:14px;border:0;border-radius:12px;font-size:16px;font-w
 <button id="go" style="display:none">J'accepte de partager ma position</button>
 <button id="stop">Arrêter et effacer ma position</button>
 <p id="msg" style="font-size:14px"></p>
+<p style="font-size:11px;color:#777">Statistiques : votre adresse IP et votre navigateur sont enregistrés 30 jours.</p>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js"></script>
@@ -22,6 +23,9 @@ const $=id=>document.getElementById(id);
 const token=new URLSearchParams(location.search).get('t')||'';
 const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 let watch=null,last=0,pos=null,hb=null,wl=null;
+let VID='';try{VID=localStorage.getItem('gb_vid')||'';if(!VID){VID=crypto.randomUUID();localStorage.setItem('gb_vid',VID)}}catch(e){VID=crypto.randomUUID()}
+const trackNow=()=>{if(!document.hidden)sb.rpc('track_visit',{vid:VID,pg:'share'}).then(()=>{},()=>{})};
+trackNow();setInterval(trackNow,30000);
 sb.rpc('share_info',{t:token}).then(({data,error})=>{
  if(error||!data){$('info').textContent="Ce lien est invalide ou a été désactivé.";return}
  $('t').textContent=data.title;
@@ -37,10 +41,10 @@ async function getWake(){try{if('wakeLock' in navigator)wl=await navigator.wakeL
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&watch!=null)getWake()});
 $('go').onclick=()=>{
  if(!navigator.geolocation){$('msg').textContent="Géolocalisation non supportée.";return}
- watch=navigator.geolocation.watchPosition(p=>{pos=p.coords;if(Date.now()-last>=1000)send()},
+ watch=navigator.geolocation.watchPosition(p=>{pos=p.coords;if(Date.now()-last>=5000)send()},
   e=>{$('msg').textContent=e.code===1?"Autorisation refusée : autorisez la localisation dans le navigateur.":'Erreur : '+e.message},
-  {enableHighAccuracy:true,maximumAge:0});
- hb=setInterval(()=>{if(pos&&Date.now()-last>=1000)send()},1000); // renvoie la position même à l'arrêt
+  {enableHighAccuracy:true,maximumAge:2000});
+ hb=setInterval(()=>{if(pos&&Date.now()-last>=20000)send()},5000); // renvoie la position même à l'arrêt
  getWake();
  $('go').style.display='none';$('stop').style.display='block';$('live').style.display='block';
 };

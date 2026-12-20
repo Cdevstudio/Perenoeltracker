@@ -40,6 +40,7 @@ small{opacity:.7}
  <form id="lf"><input type="email" id="lu" placeholder="Email" autocomplete="username">
  <input type="password" id="lp" placeholder="Mot de passe" autocomplete="current-password">
  <div class="err" id="le"></div><div class="row"><button class="b" type="submit">Valider</button><button class="g" type="button" id="lx">Fermer</button></div></form></div></div>
+<div id="notice" style="position:absolute;z-index:900;left:8px;bottom:6px;font-size:10px;background:#fffc;color:#111;padding:2px 8px;border-radius:6px">Statistiques : votre adresse IP et votre navigateur sont enregistrés 30 jours.</div>
 <div id="panel"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -69,13 +70,14 @@ async function locateMe(){try{const c=await getPos();me.forEach(x=>x.remove());
 const setPos=(id,lat,lng)=>sb.from('people').update(lat==null?{lat:null,lng:null,updated_at:null}:{lat,lng,updated_at:new Date().toISOString(),source:'manual'}).eq('id',id).then(ck);
 map.on('click',async e=>{if(!pick)return;const id=pick;pick=null;map.getContainer().style.cursor='';
  try{await setPos(id,e.latlng.lat,e.latlng.lng);load()}catch(er){alert(er.message)}});
+function dev(ua){ua=ua||'';const os=/iPhone|iPad/.test(ua)?'iOS':/Android/.test(ua)?'Android':/Windows/.test(ua)?'Windows':/Mac OS/.test(ua)?'Mac':/Linux/.test(ua)?'Linux':'?';const br=/Edg\//.test(ua)?'Edge':/OPR\//.test(ua)?'Opera':/Firefox/.test(ua)?'Firefox':/Chrome/.test(ua)?'Chrome':/Safari/.test(ua)?'Safari':'?';return os+' · '+br}
 function ago(t){if(!t)return'';const m=Math.round((Date.now()-t)/60000);if(m<1)return"à l'instant";if(m<60)return`il y a ${m} min`;const h=Math.round(m/60);return h<24?`il y a ${h} h`:`il y a ${Math.round(h/24)} j`}
 function drawMap(){
  const k=TILES[S.settings.mapStyle]?S.settings.mapStyle:'osm';
  if(k!==tileKey){if(tile)tile.remove();tile=L.tileLayer(TILES[k][0],{attribution:TILES[k][1],maxZoom:k==='topo'?17:19,className:TILES[k][2]}).addTo(map);tileKey=k}
  document.body.classList.toggle('dark',S.settings.theme==='dark');
  $('#title').textContent=S.settings.title;document.title=S.settings.title;
- $('#adminBtn').textContent=S.isAdmin?'⚙ Admin':'Admin';
+ $('#adminBtn').textContent=S.isAdmin?'⚙ Admin':'Admin';$('#notice').style.display=S.isAdmin?'none':'block';
  const seen=new Set();
  for(const p of S.people){if(p.lat==null)continue;seen.add(p.id);
   const stale=Date.now()-p.updatedAt>S.settings.staleMinutes*60000;
@@ -91,7 +93,7 @@ function drawPanel(){
  el.style.display='block';
  const s=S.settings;
  let h=`<div class="row" style="justify-content:space-between"><h3 style="margin:0">Administration</h3><button class="g" data-a="close">✕</button></div>
- <div class="tabs"><button class="g ${tab==='people'?'on':''}" data-a="tab" data-v="people">Personnes</button><button class="g ${tab==='settings'?'on':''}" data-a="tab" data-v="settings">Réglages</button></div>`;
+ <div class="tabs"><button class="g ${tab==='people'?'on':''}" data-a="tab" data-v="people">Personnes</button><button class="g ${tab==='stats'?'on':''}" data-a="tab" data-v="stats">Statistiques</button><button class="g ${tab==='settings'?'on':''}" data-a="tab" data-v="settings">Réglages</button></div>`;
  if(tab==='people'){
   h+=`<button class="b" data-a="add" style="margin-bottom:12px">+ Ajouter une personne</button>`;
   for(const p of S.people){
@@ -105,6 +107,16 @@ function drawPanel(){
    ${p.shareEnabled?`<input type="text" readonly value="${esc(link)}" onclick="this.select()"><div class="row"><button class="g" data-a="copy" data-v="${esc(link)}">Copier le lien</button><button class="g" data-a="regen">Régénérer le lien</button></div><small>La personne ouvre ce lien sur son téléphone et accepte elle-même le partage.</small>`:''}
    <div style="margin-top:8px"><button class="d" data-a="del">Supprimer</button></div></div>`}
   if(!S.people.length)h+='<p><small>Aucune personne pour le moment.</small></p>';
+ }else if(tab==='stats'){
+  const V=S.visits||[],now=Date.now(),on=v=>now-Date.parse(v.last_seen)<75000;
+  const online=V.filter(on).length,day=V.filter(v=>now-Date.parse(v.last_seen)<864e5).length;
+  h+=`<div class="row"><div class="person" style="flex:1;text-align:center"><b style="font-size:26px">${online}</b><br><small>connectés maintenant</small></div>
+  <div class="person" style="flex:1;text-align:center"><b style="font-size:26px">${day}</b><br><small>actifs sur 24 h</small></div>
+  <div class="person" style="flex:1;text-align:center"><b style="font-size:26px">${S.visitsTotal??V.length}</b><br><small>visiteurs (30 j)</small></div></div>
+  <small>Un visiteur = un navigateur. « Connecté » = actif sur la page depuis moins de 75 s. Les visites de l'admin connecté ne sont pas comptées.</small>`;
+  for(const v of V){h+=`<div class="person"><b>${on(v)?'🟢':'⚪'} ${esc(v.ip||'IP inconnue')}</b><br><small>${esc(dev(v.user_agent))} · ${v.page==='share'?'lien de partage':'carte'}<br>1re visite : ${esc(new Date(v.first_seen).toLocaleString('fr-FR'))}<br>Dernière activité : ${ago(Date.parse(v.last_seen))} · ${v.hits} pings</small></div>`}
+  if(!V.length)h+='<p><small>Aucune visite enregistrée pour le moment.</small></p>';
+  h+=`<button class="d" data-a="clearVisits">Effacer l'historique</button>`;
  }else{
   h+=`<label>Titre du site<input type="text" id="s_title" value="${esc(s.title)}"></label>
   <label>Thème<select id="s_theme"><option value="light" ${s.theme==='light'?'selected':''}>Clair</option><option value="dark" ${s.theme==='dark'?'selected':''}>Sombre</option></select></label>
@@ -134,7 +146,7 @@ $('#panel').addEventListener('click',async e=>{
  const id=b.closest('.person')?.dataset.id,a=b.dataset.a;
  try{
  if(a==='close'){$('#panel').dataset.open='0';drawPanel()}
- else if(a==='tab'){tab=b.dataset.v;drawPanel()}
+ else if(a==='tab'){tab=b.dataset.v;lastPanel='';await load()}
  else if(a==='add'){ck(await sb.from('people').insert({}));await load()}
  else if(a==='pick'){pick=id;map.getContainer().style.cursor='crosshair';$('#panel').dataset.open='0';drawPanel();alert('Cliquez sur la carte pour placer la bulle.')}
  else if(a==='here'){const c=await getPos();await setPos(id,c.latitude,c.longitude);await load()}
@@ -145,6 +157,7 @@ $('#panel').addEventListener('click',async e=>{
     e=>{alert('Suivi interrompu : '+e.message);stopFollow();load()},{enableHighAccuracy:true,maximumAge:2000});
    follow={id,watch:w}}
   await load()}
+ else if(a==='clearVisits'){if(confirm("Effacer tout l'historique des visites ?")){ck(await sb.from('visits').delete().neq('visitor_id',''));await load()}}
  else if(a==='centerNow'){const c=map.getCenter();$('#s_clat').value=c.lat.toFixed(5);$('#s_clng').value=c.lng.toFixed(5);$('#s_zoom').value=map.getZoom()}
  else if(a==='goto'){const p=S.people.find(x=>x.id===id);if(p?.lat!=null)map.setView([p.lat,p.lng],15)}
  else if(a==='clear'){await setPos(id,null,null);await load()}
@@ -165,6 +178,7 @@ async function load(){
   S={isAdmin:admin,
    settings:{title:st.title,publicMap:st.public_map,staleMinutes:st.stale_minutes,theme:st.theme,showTimestamps:st.show_timestamps,mapStyle:st.map_style,centerLat:st.center_lat,centerLng:st.center_lng,centerZoom:st.center_zoom},
    people:(rows||[]).map(p=>({id:p.id,name:p.name,emoji:p.emoji,color:p.color,status:p.status,lat:p.lat,lng:p.lng,updatedAt:p.updated_at?Date.parse(p.updated_at):null,source:p.source,shareEnabled:p.share_enabled,token:p.token}))};
+  if(admin&&tab==='stats'){const r=await sb.from('visits').select('*',{count:'exact'}).order('last_seen',{ascending:false}).limit(200);if(r.error)throw new Error(r.error.message);S.visits=r.data;S.visitsTotal=r.count}
   drawMap();drawPanel();
  }catch(er){console.error(er);if(!S)$('#title').textContent='Erreur : '+er.message}
 }
@@ -177,5 +191,8 @@ $('#lf').onsubmit=async e=>{e.preventDefault();
  const r=await sb.auth.signInWithPassword({email:$('#lu').value.trim(),password:$('#lp').value});
  if(r.error){$('#le').textContent='Identifiants invalides';return}
  $('#lp').value='';$('#le').textContent='';$('#login').style.display='none';$('#panel').dataset.open='1';await load()};
-load();setInterval(()=>{if(!document.hidden)load()},5000);
+let VID='';try{VID=localStorage.getItem('gb_vid')||'';if(!VID){VID=crypto.randomUUID();localStorage.setItem('gb_vid',VID)}}catch(e){VID=VID||crypto.randomUUID()}
+function trackNow(){if(S&&!S.isAdmin&&!document.hidden)sb.rpc('track_visit',{vid:VID,pg:'map'}).then(()=>{},()=>{})}
+load().then(trackNow);setInterval(trackNow,30000);
+setInterval(()=>{if(!document.hidden)load()},5000);
 </script></body></html>
